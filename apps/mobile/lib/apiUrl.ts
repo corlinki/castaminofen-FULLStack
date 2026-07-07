@@ -9,6 +9,14 @@ function normalizeUrl(url: string): string {
   return url.replace(/\/$/, '');
 }
 
+function getDefaultScheme(): 'http' | 'https' {
+  if (typeof window !== 'undefined' && window.location?.protocol === 'https:') {
+    return 'https';
+  }
+
+  return 'http';
+}
+
 function getMetroLanHost(): string | null {
   const debuggerHost =
     Constants.expoGoConfig?.debuggerHost ??
@@ -60,7 +68,8 @@ export function resolveApiUrl(): string {
   if (__DEV__) {
     const lanHost = getMetroLanHost() ?? getWebDevHost();
     if (lanHost) {
-      return `http://${lanHost}:${DEFAULT_PORT}${API_PATH}`;
+      const scheme = getDefaultScheme();
+      return `${scheme}://${lanHost}:${DEFAULT_PORT}${API_PATH}`;
     }
   }
 
