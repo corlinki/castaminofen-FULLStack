@@ -11,6 +11,8 @@ jest.mock('react-native', () => ({
   Platform: { OS: 'web' },
 }));
 
+(global as typeof globalThis & { __DEV__?: boolean }).__DEV__ = true;
+
 describe('resolveApiUrl', () => {
   const originalEnv = process.env;
 
@@ -33,8 +35,7 @@ describe('resolveApiUrl', () => {
 
   afterEach(() => {
     process.env = originalEnv;
-    const globalWithWindow = global as typeof globalThis & { window?: unknown };
-    globalWithWindow.window = undefined;
+    Reflect.deleteProperty(global as object, 'window');
   });
 
   it('uses https for web hosts when the current page is served over https', () => {
