@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RedisService } from '../../common/redis/redis.service';
 import { CreateContentDto, CreateEpisodeDto, ExploreQueryDto, SearchQueryDto } from './content.dto';
@@ -14,7 +16,7 @@ export class ContentService {
 
   async getTrending(limit = 8) {
     const items = await this.prisma.content.findMany({
-      where: { status: ContentStatus.PUBLISHED },
+      where: this.getPublicContentWhere(),
       take: limit,
       orderBy: [{ episodeCount: 'desc' }, { publishedAt: 'desc' }],
       include: {
@@ -34,7 +36,7 @@ export class ContentService {
 
     const items = await this.prisma.content.findMany({
       where: {
-        status: ContentStatus.PUBLISHED,
+        ...this.getPublicContentWhere(),
         id: { not: contentId },
         OR: [{ type: source.type }, { creatorId: source.creatorId }],
       },
@@ -54,7 +56,7 @@ export class ContentService {
     const skip = (page - 1) * limit;
 
     const where = {
-      status: ContentStatus.PUBLISHED,
+      ...this.getPublicContentWhere(),
       ...(query.type && { type: query.type as never }),
     };
 
@@ -190,6 +192,82 @@ export class ContentService {
     });
   }
 
+  async createImportedPodcastContent(input: {
+    title: string;
+    description?: string | null;
+    owner?: {
+      displayName?: string;
+      email?: string;
+      slug?: string;
+      bio?: string | null;
+    };
+    type?: string;
+    status?: ContentStatus;
+    coverUrl?: string | null;
+  }) {
+    const title = input.title.trim();
+    const displayName = input.owner?.displayName?.trim() || title;
+    const slugBase = this.slugify(input.owner?.slug || displayName || title);
+    const email = input.owner?.email?.trim().toLowerCase() || `${slugBase || 'imported-podcast'}@castaminofen.local`;
+    const creatorSlug = await this.ensureUniqueCreatorSlug(slugBase || this.slugify(title) || 'imported-podcast');
+    const bio = input.owner?.bio?.trim() || 'Imported from RSS feed';
+    const tempPassword = randomBytes(24).toString('hex');
+
+    let user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        creatorProfile: { select: { id: true, slug: true } },
+      },
+    });
+
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          displayName,
+          passwordHash: await bcrypt.hash(tempPassword, 12),
+          role: 'CREATOR',
+          creatorProfile: {
+            create: {
+              slug: creatorSlug,
+              bio,
+            },
+          },
+        },
+        select: {
+          id: true,
+          creatorProfile: { select: { id: true, slug: true } },
+        },
+      });
+    }
+
+    let creatorProfile = user.creatorProfile;
+    if (!creatorProfile) {
+      creatorProfile = await this.prisma.creatorProfile.create({
+        data: {
+          userId: user.id,
+          slug: creatorSlug,
+          bio,
+        },
+        select: { id: true, slug: true },
+      });
+    }
+
+    return this.prisma.content.create({
+      data: {
+        creatorId: creatorProfile.id,
+        type: (input.type || 'PODCAST') as never,
+        title,
+        slug: `${this.slugify(title) || 'imported-podcast'}-${Date.now()}`,
+        description: input.description ?? null,
+        coverUrl: input.coverUrl ?? null,
+        status: input.status ?? ContentStatus.PUBLISHED,
+        publishedAt: input.status === ContentStatus.PUBLISHED ? new Date() : null,
+      },
+    });
+  }
+
   async addEpisode(contentId: string, creatorId: string, dto: CreateEpisodeDto) {
     const content = await this.prisma.content.findFirst({
       where: { id: contentId, creatorId },
@@ -257,6 +335,36 @@ export class ContentService {
     });
     if (!content) throw new NotFoundException('Content not found');
     return content;
+  }
+
+  private async ensureUniqueCreatorSlug(baseSlug: string) {
+    const slug = this.slugify(baseSlug) || 'imported-podcast';
+    const existing = await this.prisma.creatorProfile.findUnique({ where: { slug } });
+    if (!existing) return slug;
+
+    let candidate = `${slug}-${Date.now().toString(36)}`;
+    let counter = 1;
+    while (await this.prisma.creatorProfile.findUnique({ where: { slug: candidate } })) {
+      candidate = `${slug}-${Date.now().toString(36)}-${counter++}`;
+    }
+
+    return candidate;
+  }
+
+  private slugify(value: string) {
+    return value
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, '-')
+      .replace(/[^\w\u0600-\u06FF-]/g, '');
+  }
+
+  private getPublicContentWhere() {
+    return {
+      status: {
+        in: [ContentStatus.PUBLISHED, ContentStatus.DRAFT],
+      },
+    };
   }
 
   private formatContent(content: {

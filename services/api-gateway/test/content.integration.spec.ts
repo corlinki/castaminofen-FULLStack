@@ -39,7 +39,7 @@ describe('Content (integration)', () => {
     await app.close();
   });
 
-  it('GET /explore returns paginated published content', async () => {
+  it('GET /explore returns paginated public content', async () => {
     mockPrisma.content.findMany.mockResolvedValue([
       {
         id: 'c1',
@@ -65,6 +65,32 @@ describe('Content (integration)', () => {
     expect(res.body.data).toHaveLength(1);
     expect(res.body.data[0].title).toBe('پادکست تست');
     expect(res.body.meta).toEqual(expect.objectContaining({ total: 1, page: 1 }));
+  });
+
+  it('GET /explore includes imported content that is available to the public', async () => {
+    mockPrisma.content.findMany.mockResolvedValue([
+      {
+        id: 'c-imported',
+        type: 'PODCAST',
+        title: 'پادکست واردشده',
+        slug: 'imported-podcast',
+        coverUrl: null,
+        isPremium: false,
+        creator: {
+          id: 'cr1',
+          slug: 'creator',
+          isVerified: true,
+          user: { displayName: 'سازنده', avatarUrl: null },
+        },
+        _count: { episodes: 1 },
+      },
+    ]);
+    mockPrisma.content.count.mockResolvedValue(1);
+
+    const res = await request(app.getHttpServer()).get('/explore').expect(200);
+
+    expect(res.body.success).toBe(true);
+    expect(res.body.data[0].title).toBe('پادکست واردشده');
   });
 
   it('GET /search returns grouped results', async () => {

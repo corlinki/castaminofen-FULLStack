@@ -1,7 +1,8 @@
 import { Controller, Get, Module, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import request from 'supertest';
 import { configureCors } from '../src/cors';
+
+const request = require('supertest');
 
 @Controller()
 class HealthController {
